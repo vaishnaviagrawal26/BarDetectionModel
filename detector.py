@@ -12,21 +12,57 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# Number of keypoints the model is expected to produce
+NUM_KEYPOINTS = 8
+# Keypoint indices
+KPT_LEFT_BAR_TOP = 0
+KPT_LEFT_BAR_BOTTOM = 1
+KPT_RIGHT_BAR_TOP = 2
+KPT_RIGHT_BAR_BOTTOM = 3
+KPT_WBOX_TL = 4
+KPT_WBOX_TR = 5
+KPT_WBOX_BL = 6
+KPT_WBOX_BR = 7
+
+
 class DetectionEngine:
     """
     Offline local YOLOv8-pose inference engine for detecting smart lock box
-    and the 4 keypoints of the hinge bars.
+    and extracting 8 keypoints:
+      - 4 bar endpoints (left_top, left_bottom, right_top, right_bottom)
+      - 4 white box corners (top-left, top-right, bottom-left, bottom-right)
 
     Two-stage pipeline:
       Stage 1 — Run model on the full image to locate the lock (bounding box).
       Stage 2 — Crop + upscale that region and re-run the model for accurate
-                 bar keypoints. Keypoints are then mapped back to original
+                 keypoints. Keypoints are then mapped back to original
                  image coordinates.
 
     This makes the system robust to both zoomed-in and far/wide-angle photos.
     """
     def __init__(self):
         pass
+
+    @staticmethod
+    def _build_result_dict(kpts, kpts_conf, lock_bbox=None, lock_found=False, crop_bbox=None):
+        """Build a standardised result dictionary from keypoint arrays."""
+        return {
+            "smart_lock_bbox": lock_bbox,
+            "lock_found": lock_found,
+            "crop_bbox": crop_bbox,
+            # Bar keypoints
+            "left_bar_top":     kpts[KPT_LEFT_BAR_TOP].tolist(),
+            "left_bar_bottom":  kpts[KPT_LEFT_BAR_BOTTOM].tolist(),
+            "right_bar_top":    kpts[KPT_RIGHT_BAR_TOP].tolist(),
+            "right_bar_bottom": kpts[KPT_RIGHT_BAR_BOTTOM].tolist(),
+            # White box corner keypoints
+            "wbox_tl":          kpts[KPT_WBOX_TL].tolist(),
+            "wbox_tr":          kpts[KPT_WBOX_TR].tolist(),
+            "wbox_bl":          kpts[KPT_WBOX_BL].tolist(),
+            "wbox_br":          kpts[KPT_WBOX_BR].tolist(),
+            # Confidences for all 8 keypoints
+            "keypoint_confidences": kpts_conf.tolist(),
+        }
 
     # ------------------------------------------------------------------
     # Original single-stage method (kept for backward compatibility)
@@ -51,27 +87,19 @@ class DetectionEngine:
         kpts = result.keypoints.xy[0].cpu().numpy()
         kpts_conf = result.keypoints.conf[0].cpu().numpy() if result.keypoints.conf is not None else np.ones(len(kpts))
 
-        if len(kpts) < 4:
-            raise RuntimeError(f"YOLO pose model detected only {len(kpts)} keypoints, but we need 4.")
+        if len(kpts) < NUM_KEYPOINTS:
+            raise RuntimeError(f"YOLO pose model detected only {len(kpts)} keypoints, but we need {NUM_KEYPOINTS}.")
 
         low_conf_kpts = np.where(kpts_conf < kpt_conf_threshold)[0]
         if len(low_conf_kpts) > 0:
             logger.warning(f"⚠️ Low confidence keypoints at indices {low_conf_kpts.tolist()} "
                            f"(conf < {kpt_conf_threshold}).")
 
-        bbox = [0, 0, 0, 0]
+        bbox = None
         if result.boxes is not None and len(result.boxes.xyxy) > 0:
             bbox = result.boxes.xyxy[0].cpu().numpy().tolist()
 
-        return {
-            "smart_lock_bbox": bbox,
-            "left_bar_top": kpts[0].tolist(),
-            "left_bar_bottom": kpts[1].tolist(),
-            "right_bar_top": kpts[2].tolist(),
-            "right_bar_bottom": kpts[3].tolist(),
-            "keypoint_confidences": kpts_conf.tolist(),
-            "crop_bbox": None,          # no crop in single-stage
-        }
+        return self._build_result_dict(kpts, kpts_conf, lock_bbox=bbox, lock_found=bbox is not None)
 
     # ------------------------------------------------------------------
     # NEW: Two-stage detection — handles wide/unzoomed images
@@ -99,7 +127,7 @@ class DetectionEngine:
             crop_target_size  : Pixel size the crop is resized to before Stage 2.
 
         Returns:
-            dict with smart_lock_bbox, crop_bbox, keypoints, confidences.
+            dict with smart_lock_bbox, crop_bbox, 8 keypoints, confidences.
         """
         if not YOLO_AVAILABLE:
             raise ImportError("Ultralytics library is not installed. Please install it first.")
@@ -112,14 +140,12 @@ class DetectionEngine:
         img_h, img_w = img_bgr.shape[:2]
 
         # ── Stage 1: Full-image pass → try to find the lock bbox ──────
-        # NOTE: Blue bbox is shown if found, but NOT mandatory.
-        # If lock is not detected, we still proceed on the full image.
         results = model.predict(source=image_path, conf=conf_threshold, verbose=False)
 
-        lock_bbox = None        # None = lock not found (no blue box shown)
-        cx0, cy0 = 0, 0         # crop offsets (default = full image)
+        lock_bbox = None
+        cx0, cy0 = 0, 0
         scale_x, scale_y = 1.0, 1.0
-        crop_path_to_use = image_path   # default: run Stage 2 on full image
+        crop_path_to_use = image_path
 
         result1 = results[0] if results else None
         lock_found = (
@@ -162,7 +188,7 @@ class DetectionEngine:
             cv2.imwrite(temp_crop_path, full_resized)
             crop_path_to_use = temp_crop_path
 
-        # ── Stage 2: Re-run on cropped/full region for bar keypoints ──
+        # ── Stage 2: Re-run on cropped/full region for all 8 keypoints ──
         try:
             crop_results = model.predict(source=crop_path_to_use, conf=conf_threshold, verbose=False)
         finally:
@@ -173,11 +199,11 @@ class DetectionEngine:
             crop_results
             and crop_results[0].keypoints is not None
             and len(crop_results[0].keypoints.xy) > 0
-            and len(crop_results[0].keypoints.xy[0]) >= 4
+            and len(crop_results[0].keypoints.xy[0]) >= NUM_KEYPOINTS
         )
 
         if stage2_ok:
-            logger.info("Stage 2 → Keypoints detected ✅")
+            logger.info("Stage 2 → 8 keypoints detected ✅")
             best_crop_idx = (
                 int(crop_results[0].boxes.conf.argmax().cpu().numpy())
                 if crop_results[0].boxes is not None else 0
@@ -208,20 +234,26 @@ class DetectionEngine:
                 "Try lowering the Confidence Threshold in the sidebar, or use a clearer/closer image."
             )
 
+        if len(kpts_orig) < NUM_KEYPOINTS:
+            raise RuntimeError(
+                f"Model produced only {len(kpts_orig)} keypoints but {NUM_KEYPOINTS} are required. "
+                "Make sure the model was trained with kpt_shape: [8, 3] in data.yaml."
+            )
+
         # Warn on low-confidence keypoints
         low_conf = np.where(kpts_conf < kpt_conf_threshold)[0]
         if len(low_conf) > 0:
             logger.warning(f"⚠️ Low-confidence keypoints at indices {low_conf.tolist()} "
                            f"(conf < {kpt_conf_threshold}).")
 
-        return {
-            "smart_lock_bbox": lock_bbox,       # None if lock was not found (no blue box)
-            "lock_found": lock_found,
-            "crop_bbox": [cx0, cy0, cx0 + int(scale_x * crop_target_size),
-                          cy0 + int(scale_y * crop_target_size)] if lock_found else None,
-            "left_bar_top":     kpts_orig[0].tolist(),
-            "left_bar_bottom":  kpts_orig[1].tolist(),
-            "right_bar_top":    kpts_orig[2].tolist(),
-            "right_bar_bottom": kpts_orig[3].tolist(),
-            "keypoint_confidences": kpts_conf.tolist(),
-        }
+        crop_bbox_out = None
+        if lock_found:
+            crop_bbox_out = [cx0, cy0,
+                             cx0 + int(scale_x * crop_target_size),
+                             cy0 + int(scale_y * crop_target_size)]
+
+        return self._build_result_dict(
+            kpts_orig, kpts_conf,
+            lock_bbox=lock_bbox, lock_found=lock_found,
+            crop_bbox=crop_bbox_out
+        )

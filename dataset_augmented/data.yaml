@@ -1,0 +1,9 @@
+path: c:/Users/agraw/BarDetection/dataset_augmented
+train: images/train
+val: images/val
+
+names:
+  0: smart_lock
+
+# keypoints: [L_Top, L_Bot, R_Top, R_Bot, WBox_TL, WBox_TR, WBox_BL, WBox_BR]
+kpt_shape: [8, 3]

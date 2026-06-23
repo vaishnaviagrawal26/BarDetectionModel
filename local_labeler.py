@@ -86,6 +86,14 @@ def label_images():
     cv2.namedWindow("Labeler", cv2.WINDOW_NORMAL)
 
     for i, img_path in enumerate(images):
+        base_name = os.path.splitext(os.path.basename(img_path))[0]
+        # Check if label already exists in train or val labels
+        train_lbl = os.path.join(DATASET_DIR, "labels", "train", f"{base_name}.txt")
+        val_lbl = os.path.join(DATASET_DIR, "labels", "val", f"{base_name}.txt")
+        if os.path.exists(train_lbl) or os.path.exists(val_lbl):
+            print(f"Skipping already labeled image: {base_name}")
+            continue
+
         img = cv2.imread(img_path)
         if img is None:
             continue

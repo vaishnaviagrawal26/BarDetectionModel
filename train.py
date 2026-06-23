@@ -19,8 +19,8 @@ def main():
     # Train the model
     results = model.train(
         data=args.data, 
-        epochs=200,#args.epochs,
-        batch= 16, #args.batch,
+        epochs=100, #args.epochs,
+        batch=16, #args.batch,
         imgsz=640,
         device='cpu' # Will automatically use CPU. If you have an NVIDIA GPU, you can change this to device=0
     )

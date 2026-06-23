@@ -139,3 +139,86 @@ def analyze_geometry(left_bar_top, left_bar_bottom, right_bar_top, right_bar_bot
         "right_angle": float(right_angle),
         "avg_angle": float(avg_angle)
     }
+
+def calculate_white_box_width(wbox_tl, wbox_tr, wbox_bl, wbox_br):
+    """
+    Calculates the width of the white box (reference calibration object).
+    
+    Parameters:
+    wbox_tl: (x, y) coordinates of white box top-left corner
+    wbox_tr: (x, y) coordinates of white box top-right corner
+    wbox_bl: (x, y) coordinates of white box bottom-left corner
+    wbox_br: (x, y) coordinates of white box bottom-right corner
+    
+    Returns:
+    dict containing width measurements and box dimensions.
+    """
+    p_tl = np.array(wbox_tl, dtype=np.float64)
+    p_tr = np.array(wbox_tr, dtype=np.float64)
+    p_bl = np.array(wbox_bl, dtype=np.float64)
+    p_br = np.array(wbox_br, dtype=np.float64)
+    
+    # Calculate width (horizontal distance between left and right sides)
+    width_top = np.linalg.norm(p_tr - p_tl)
+    width_bottom = np.linalg.norm(p_br - p_bl)
+    avg_width = (width_top + width_bottom) / 2.0
+    
+    # Calculate height (vertical distance between top and bottom sides)
+    height_left = np.linalg.norm(p_bl - p_tl)
+    height_right = np.linalg.norm(p_br - p_tr)
+    avg_height = (height_left + height_right) / 2.0
+    
+    return {
+        "width_top": float(width_top),
+        "width_bottom": float(width_bottom),
+        "avg_width": float(avg_width),
+        "height_left": float(height_left),
+        "height_right": float(height_right),
+        "avg_height": float(avg_height)
+    }
+
+def analyze_geometry_with_calibration(left_bar_top, left_bar_bottom, right_bar_top, right_bar_bottom,
+                                     wbox_tl, wbox_tr, wbox_bl, wbox_br, 
+                                     reference_width_mm=None):
+    """
+    Analyzes geometric relationship between bars using white box as calibration reference.
+    
+    This method calculates the perpendicular distance between bars and normalizes it
+    by the white box width, providing scale-invariant measurements.
+    
+    Parameters:
+    left_bar_top, left_bar_bottom: (x, y) coordinates of left bar endpoints
+    right_bar_top, right_bar_bottom: (x, y) coordinates of right bar endpoints
+    wbox_tl, wbox_tr, wbox_bl, wbox_br: (x, y) coordinates of white box corners
+    reference_width_mm: Optional physical width of white box in mm (if known)
+    
+    Returns:
+    dict containing calibrated geometric metrics and ratio-based measurements.
+    """
+    # Get bar analysis
+    bar_metrics = analyze_geometry(left_bar_top, left_bar_bottom, right_bar_top, right_bar_bottom)
+    
+    # Get white box dimensions
+    wbox_metrics = calculate_white_box_width(wbox_tl, wbox_tr, wbox_bl, wbox_br)
+    
+    # Calculate ratio: perpendicular distance between bars / white box width
+    bar_perp_distance = bar_metrics["perp_distance"]
+    wbox_width = wbox_metrics["avg_width"]
+    
+    distance_to_width_ratio = bar_perp_distance / wbox_width if wbox_width > 0 else 0.0
+    
+    # If reference width is provided, calculate actual distance in mm
+    actual_distance_mm = None
+    if reference_width_mm is not None and wbox_width > 0:
+        pixels_per_mm = wbox_width / reference_width_mm
+        actual_distance_mm = bar_perp_distance / pixels_per_mm
+    
+    return {
+        "bar_metrics": bar_metrics,
+        "wbox_metrics": wbox_metrics,
+        "bar_perp_distance_px": float(bar_perp_distance),
+        "wbox_avg_width_px": float(wbox_width),
+        "distance_to_width_ratio": float(distance_to_width_ratio),
+        "actual_distance_mm": actual_distance_mm
+    }
+

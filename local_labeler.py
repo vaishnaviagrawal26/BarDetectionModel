@@ -25,17 +25,22 @@ KEYPOINT_LABELS = [
     "Left Bar Top (L_Top)",
     "Left Bar Bottom (L_Bot)",
     "Right Bar Top (R_Top)",
-    "Right Bar Bottom (R_Bot)"
+    "Right Bar Bottom (R_Bot)",
+    "White Box Top-Left (WBox_TL)",
+    "White Box Top-Right (WBox_TR)",
+    "White Box Bottom-Left (WBox_BL)",
+    "White Box Bottom-Right (WBox_BR)"
 ]
 
 def mouse_callback(event, x, y, flags, param):
     global clicks, current_img_display
     if event == cv2.EVENT_LBUTTONDOWN:
-        if len(clicks) < 4:
+        if len(clicks) < 8:
             clicks.append((x, y))
             # Draw point
             idx = len(clicks) - 1
-            color = [(255, 0, 0), (0, 0, 255), (0, 255, 0), (255, 0, 255)][idx]
+            color = [(255, 0, 0), (0, 0, 255), (0, 255, 0), (255, 0, 255),
+                     (0, 255, 255), (255, 255, 0), (255, 128, 0), (128, 0, 255)][idx]
             cv2.circle(current_img_display, (x, y), 6, color, -1)
             cv2.putText(current_img_display, f"{idx+1}: {KEYPOINT_LABELS[idx].split(' ')[0]}", 
                         (x + 10, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
@@ -61,16 +66,20 @@ def label_images():
 
     print(f"\nFound {len(images)} raw images. Starting interactive labeler...")
     print("INSTRUCTIONS for each image:")
-    print("1. Click 4 points in sequence:")
+    print("1. Click 8 points in sequence:")
     print("   - Click 1: Top of Left Bar")
     print("   - Click 2: Bottom of Left Bar")
     print("   - Click 3: Top of Right Bar")
     print("   - Click 4: Bottom of Right Bar")
+    print("   - Click 5: White Box Top-Left Corner")
+    print("   - Click 6: White Box Top-Right Corner")
+    print("   - Click 7: White Box Bottom-Left Corner")
+    print("   - Click 8: White Box Bottom-Right Corner")
     print("2. Actions:")
     print("   - Press 'r' to RESET clicks if you made a mistake.")
     print("   - Press 's' to SKIP this image.")
     print("   - Press 'q' to SAVE and EXIT labeling.")
-    print("   - Once 4 points are clicked, press ANY other key (e.g. Space or Enter) to save and go to the next image.\n")
+    print("   - Once 8 points are clicked, press ANY other key (e.g. Space or Enter) to save and go to the next image.\n")
 
     labeled_count = 0
     labeled_items = []
@@ -91,7 +100,7 @@ def label_images():
 
         while True:
             # Set title with progress
-            window_title = f"Labeler [{i+1}/{len(images)}] - Click: {KEYPOINT_LABELS[min(len(clicks), 3)] if len(clicks) < 4 else 'Ready (Press Key to Save)'}"
+            window_title = f"Labeler [{i+1}/{len(images)}] - Click: {KEYPOINT_LABELS[min(len(clicks), 7)] if len(clicks) < 8 else 'Ready (Press Key to Save)'}"
             cv2.setWindowTitle("Labeler", window_title)
             
             key = cv2.waitKey(100) & 0xFF
@@ -108,9 +117,9 @@ def label_images():
                 print("Exiting labeler...")
                 cv2.destroyAllWindows()
                 return
-            elif len(clicks) == 4 and key not in [255, ord('r'), ord('s'), ord('q')]:
-                # 4 points labeled, key pressed -> Save annotation!
-                # Calculate bounding box enclosing all 4 points with padding
+            elif len(clicks) == 8 and key not in [255, ord('r'), ord('s'), ord('q')]:
+                # 8 points labeled, key pressed -> Save annotation!
+                # Calculate bounding box enclosing all 8 points with padding
                 xs = [pt[0] for pt in clicks]
                 ys = [pt[1] for pt in clicks]
                 
@@ -188,8 +197,8 @@ val: images/val
 names:
   0: smart_lock
 
-# keypoints: [L_Top, L_Bot, R_Top, R_Bot]
-kpt_shape: [4, 3]
+# keypoints: [L_Top, L_Bot, R_Top, R_Bot, WBox_TL, WBox_TR, WBox_BL, WBox_BR]
+kpt_shape: [8, 3]
 """
     with open(os.path.join(DATASET_DIR, "data.yaml"), "w") as f:
         f.write(yaml_content)

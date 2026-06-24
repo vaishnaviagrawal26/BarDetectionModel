@@ -1,0 +1,5 @@
+path: D:/BarDetectionModel-newversion/dataset
+train: images/train
+val: images/train
+nc: 2
+names: ['Lock', 'Bar']

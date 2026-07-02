@@ -2,32 +2,44 @@ from ultralytics import YOLO
 import argparse
 import os
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Train custom YOLOv8-Pose model for Bar Detection")
+    parser = argparse.ArgumentParser(description="Train custom YOLOv8-Pose model for smart lock hinge detection")
     default_data_path = os.path.join(os.path.dirname(__file__), 'dataset', 'data.yaml')
-    parser.add_argument('--data', type=str, default=default_data_path, help="Path to your data.yaml file")
-    parser.add_argument('--epochs', type=int, default=100, help="Number of training epochs")
-    parser.add_argument('--batch', type=int, default=8, help="Batch size")
+    parser.add_argument('--data', type=str, default=default_data_path, help="Path to dataset YAML file")
+    parser.add_argument('--model', type=str, default='yolov8n-pose.pt', help="Pretrained pose model weights")
+    parser.add_argument('--epochs', type=int, default=120, help="Number of training epochs")
+    parser.add_argument('--batch', type=int, default=16, help="Batch size")
+    parser.add_argument('--imgsz', type=int, default=640, help="Training image size")
+    parser.add_argument('--device', type=str, default='cpu', help="Device to train on, e.g. 'cpu' or '0'")
+    parser.add_argument('--project', type=str, default='runs/pose', help="Save results to project directory")
+    parser.add_argument('--name', type=str, default='train', help="Name of the training run")
     args = parser.parse_args()
 
     print(f"🚀 Starting YOLOv8-Pose training using dataset config: {args.data}")
-    
-    # Load the pre-trained nano pose model weights as a starting point
-    # Nano is very fast and usually sufficient, but you can change to 'yolov8s-pose.pt' for a larger model
-    model = YOLO('yolov8n-pose.pt')
+    print(f"   - Model: {args.model}")
+    print(f"   - Epochs: {args.epochs}")
+    print(f"   - Batch size: {args.batch}")
+    print(f"   - Image size: {args.imgsz}")
+    print(f"   - Device: {args.device}")
 
-    # Train the model
+    model = YOLO(args.model)
+
     results = model.train(
-        data=args.data, 
-        epochs=200,#args.epochs,
-        batch= 16, #args.batch,
-        imgsz=640,
-        device='cpu' # Will automatically use CPU. If you have an NVIDIA GPU, you can change this to device=0
+        data=args.data,
+        epochs=args.epochs,
+        batch=args.batch,
+        imgsz=args.imgsz,
+        device=args.device,
+        project=args.project,
+        name=args.name,
+        exist_ok=True
     )
-    
-    print("\n✅ Training Complete!")
-    print("The best model weights have been saved in the 'runs/pose/train/weights/' directory.")
-    print("Please copy 'best.pt' to your main directory and rename it to 'yolov8_model.pt'")
 
-if __name__ == "__main__":
+    print("\n✅ Training complete!")
+    print(f"Best weights are saved in '{os.path.abspath(os.path.join(args.project, args.name, 'weights', 'best.pt'))}'.")
+    print("If you want to run inference from Streamlit, copy it to your working model path or update the sidebar model path accordingly.")
+
+
+if __name__ == '__main__':
     main()

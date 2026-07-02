@@ -1,9 +1,9 @@
-path: C:/Users/agraw/Downloads/BarDetection_updated/BarDetection/dataset
+path: C:/Users/agraw/BarDetectionModel/dataset
 train: images/train
 val: images/val
 
 names:
   0: smart_lock
 
-# keypoints: [L_Top, L_Bot, R_Top, R_Bot]
-kpt_shape: [4, 3]
+# keypoints: [Lock_TL, Lock_TR, Lock_BR, Lock_BL, L_Top, L_Bot, R_Top, R_Bot]
+kpt_shape: [8, 3]

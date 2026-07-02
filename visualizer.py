@@ -38,10 +38,40 @@ def draw_annotations(image: Image.Image, detection: dict, geometry: dict) -> Ima
         draw.line([p_start[0], p_start[1], p_end[0], p_end[1]], fill=color, width=width)
 
     # 1. Draw Smart Lock Bounding Box in BLUE — only if lock was detected
-    if bbox is not None and sum(bbox) > 0:
+    lock_points = [
+        detection.get("lock_top_left"),
+        detection.get("lock_top_right"),
+        detection.get("lock_bottom_right"),
+        detection.get("lock_bottom_left")
+    ]
+    if all(pt is not None for pt in lock_points):
+        corner_points = lock_points
+    elif bbox is not None and sum(bbox) > 0:
         xmin, ymin, xmax, ymax = bbox
+        corner_points = [
+            (xmin, ymin),
+            (xmax, ymin),
+            (xmax, ymax),
+            (xmin, ymax)
+        ]
+    else:
+        corner_points = None
+
+    if corner_points is not None:
+        coords = [tuple(map(float, pt)) for pt in corner_points]
+        xs = [pt[0] for pt in coords]
+        ys = [pt[1] for pt in coords]
+        xmin, ymin, xmax, ymax = min(xs), min(ys), max(xs), max(ys)
+
         # Filled semi-transparent blue rectangle
         draw.rectangle([xmin, ymin, xmax, ymax], fill=COLOR_LOCK_BG, outline=COLOR_LOCK, width=4)
+
+        # Draw the 4 lock endpoints and line
+        draw.polygon(coords, outline=COLOR_LOCK)
+        for idx, pt in enumerate(coords, start=1):
+            draw_circle(pt, 7, COLOR_KPT, outline_color=COLOR_LOCK)
+            draw.text((pt[0] + 8, pt[1] - 10), f"B{idx}", fill=(255, 255, 255, 255))
+
         # Corner accent ticks (top-left and bottom-right) for precision look
         tick = 18
         draw.line([xmin, ymin, xmin + tick, ymin], fill=COLOR_LOCK, width=4)

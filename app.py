@@ -2,6 +2,7 @@ import streamlit as st
 import os
 import pandas as pd
 import json
+import numpy as np
 from PIL import Image
 import io
 
@@ -89,9 +90,27 @@ st.markdown('<div class="main-header">Hinge Bar Geometry Analyzer</div>', unsafe
 # Sidebar Configuration
 st.sidebar.markdown("### ⚙️ System Configuration")
 
+script_dir = os.path.dirname(os.path.abspath(__file__))
+user_home = os.path.expanduser("~")
+model_candidates = [
+    os.path.join(script_dir, "best.pt"),
+    os.path.join(script_dir, "runs", "pose", "runs", "pose", "train", "weights", "best.pt"),
+    os.path.join(user_home, "runs", "pose", "runs", "pose", "train", "best.pt"),
+]
+
+default_model_path = None
+for candidate in model_candidates:
+    if os.path.exists(candidate):
+        default_model_path = candidate
+        break
+
+if default_model_path is None:
+    default_model_path = os.path.join(script_dir, "best.pt")
+
+
 yolo_model_path = st.sidebar.text_input(
     "YOLO Model Path (.pt)",
-    value="best.pt"
+    value=default_model_path
 )
 
 conf_threshold = st.sidebar.slider(
@@ -113,6 +132,13 @@ snap_window = st.sidebar.slider("Snapping Window (px)", min_value=5, max_value=5
 # Calibration Configuration
 st.sidebar.markdown("### 📏 Calibration Scale")
 use_calibration = st.sidebar.checkbox("Convert Pixels to Millimeters", value=False)
+use_lock_reference = st.sidebar.checkbox("Use fixed lock width as reference scale", value=True)
+lock_reference_width_cm = st.sidebar.number_input(
+    "Fixed Lock Width (cm)",
+    min_value=1.0,
+    value=12.0,
+    step=0.5
+)
 
 if use_calibration:
     physical_height = st.sidebar.number_input(
@@ -122,6 +148,9 @@ if use_calibration:
         step=1.0
     )
     st.sidebar.info("The average height of the detected bars in pixels will be calibrated to this physical value.")
+
+if use_lock_reference:
+    st.sidebar.info("The detected lock width is treated as a fixed 12 cm reference for distance conversion.")
 
 # Upload file
 uploaded_file = st.file_uploader(
@@ -190,13 +219,33 @@ if uploaded_file is not None:
             detection["right_bar_bottom"]
         )
 
-        # Handle calibration scaling
-        pixel_to_mm = 1.0
+        # Handle calibration scaling or lock reference scaling
+        pixel_to_unit = 1.0
         unit_label = "px"
-        if use_calibration:
+        lock_width_px = None
+        # print(detection)
+        # exit(0)
+        if detection.get("lock_top_left") is not None and detection.get("lock_top_right") is not None:
+            p_tl = np.array(detection["lock_top_left"], dtype=np.float64)
+            p_tr = np.array(detection["lock_top_right"], dtype=np.float64)
+            p_bl = np.array(detection["lock_bottom_left"], dtype=np.float64)
+            p_br = np.array(detection["lock_bottom_right"], dtype=np.float64)
+            top_width = np.linalg.norm(p_tr - p_tl)
+            bottom_width = np.linalg.norm(p_br - p_bl)
+            lock_width_px = float((top_width + bottom_width) / 2.0)
+            geometry["lock_width_px"] = lock_width_px
+        elif detection["smart_lock_bbox"] is not None:
+            lock_xmin, lock_ymin, lock_xmax, lock_ymax = detection["smart_lock_bbox"]
+            lock_width_px = abs(lock_xmax - lock_xmin)
+            geometry["lock_width_px"] = float(lock_width_px)
+
+        if use_lock_reference and lock_width_px is not None and lock_width_px > 0:
+            pixel_to_unit = lock_reference_width_cm / lock_width_px
+            unit_label = "cm"
+        elif use_calibration:
             avg_height_pixels = geometry["avg_height"]
             if avg_height_pixels > 0:
-                pixel_to_mm = physical_height / avg_height_pixels
+                pixel_to_unit = physical_height / avg_height_pixels
                 unit_label = "mm"
 
         # Generate clean visual overlay (blue bbox for lock, bars, keypoints)
@@ -213,10 +262,24 @@ if uploaded_file is not None:
             st.markdown("### 📊 Calculated Metrics")
 
             # Map metrics to selected units
-            d_val    = geometry["perp_distance"] * pixel_to_mm
-            hl_val   = geometry["left_height"]   * pixel_to_mm
-            hr_val   = geometry["right_height"]  * pixel_to_mm
-            havg_val = geometry["avg_height"]    * pixel_to_mm
+            d_val    = geometry["perp_distance"] * pixel_to_unit
+            hl_val   = geometry["left_height"]   * pixel_to_unit
+            hr_val   = geometry["right_height"]  * pixel_to_unit
+            havg_val = geometry["avg_height"]    * pixel_to_unit
+            lock_width_val = None
+            lock_ratio = None
+            lock_ratio_inverse = None
+            lock_display = "N/A"
+            lock_ratio_str = "N/A"
+            lock_ratio_inverse_str = "N/A"
+
+            if lock_width_px is not None and lock_width_px > 0 and geometry["perp_distance"] > 0:
+                lock_width_val = lock_width_px * pixel_to_unit
+                lock_ratio = lock_width_val / d_val if d_val > 0 else 0.0
+                lock_ratio_inverse = d_val / lock_width_val if lock_width_val > 0 else 0.0
+                lock_display = f"{lock_width_val:.2f} {unit_label}"
+                lock_ratio_str = f"{lock_ratio:.4f}"
+                lock_ratio_inverse_str = f"{lock_ratio_inverse:.4f}"
 
             st.markdown(f"""
             <div class="metrics-container">
@@ -225,16 +288,16 @@ if uploaded_file is not None:
                     <div class="metric-value">{d_val:.2f}<span class="metric-unit">{unit_label}</span></div>
                 </div>
                 <div class="metric-card">
-                    <div class="metric-label">D / H Ratio</div>
-                    <div class="metric-value metric-ratio-val">{geometry['ratio']:.5f}</div>
+                    <div class="metric-label">Lock Width</div>
+                    <div class="metric-value">{lock_display}</div>
                 </div>
                 <div class="metric-card">
-                    <div class="metric-label">Left Bar Height</div>
-                    <div class="metric-value">{hl_val:.2f}<span class="metric-unit">{unit_label}</span></div>
+                    <div class="metric-label">Lock Width / D</div>
+                    <div class="metric-value metric-ratio-val">{lock_ratio_str}</div>
                 </div>
                 <div class="metric-card">
-                    <div class="metric-label">Right Bar Height</div>
-                    <div class="metric-value">{hr_val:.2f}<span class="metric-unit">{unit_label}</span></div>
+                    <div class="metric-label">D / Lock Width</div>
+                    <div class="metric-value metric-ratio-val">{lock_ratio_inverse_str}</div>
                 </div>
                 <div class="metric-card">
                     <div class="metric-label">Average Height (H)</div>

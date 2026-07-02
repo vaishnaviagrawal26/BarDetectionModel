@@ -28,6 +28,33 @@ class DetectionEngine:
     def __init__(self):
         pass
 
+    def _unpack_keypoints(self, kpts, kpts_conf):
+        """Return a standardized keypoint dictionary for 4- or 8-point models."""
+        if len(kpts) >= 8:
+            return {
+                "lock_top_left":     kpts[0].tolist(),
+                "lock_top_right":    kpts[1].tolist(),
+                "lock_bottom_right": kpts[2].tolist(),
+                "lock_bottom_left":  kpts[3].tolist(),
+                "left_bar_top":      kpts[4].tolist(),
+                "left_bar_bottom":   kpts[5].tolist(),
+                "right_bar_top":     kpts[6].tolist(),
+                "right_bar_bottom":  kpts[7].tolist(),
+                "keypoint_confidences": kpts_conf.tolist(),
+            }
+        else:
+            return {
+                "lock_top_left":     None,
+                "lock_top_right":    None,
+                "lock_bottom_right": None,
+                "lock_bottom_left":  None,
+                "left_bar_top":      kpts[0].tolist(),
+                "left_bar_bottom":   kpts[1].tolist(),
+                "right_bar_top":     kpts[2].tolist(),
+                "right_bar_bottom":  kpts[3].tolist(),
+                "keypoint_confidences": kpts_conf.tolist(),
+            }
+
     # ------------------------------------------------------------------
     # Original single-stage method (kept for backward compatibility)
     # ------------------------------------------------------------------
@@ -52,7 +79,7 @@ class DetectionEngine:
         kpts_conf = result.keypoints.conf[0].cpu().numpy() if result.keypoints.conf is not None else np.ones(len(kpts))
 
         if len(kpts) < 4:
-            raise RuntimeError(f"YOLO pose model detected only {len(kpts)} keypoints, but we need 4.")
+            raise RuntimeError(f"YOLO pose model detected only {len(kpts)} keypoints, but we need at least 4.")
 
         low_conf_kpts = np.where(kpts_conf < kpt_conf_threshold)[0]
         if len(low_conf_kpts) > 0:
@@ -63,15 +90,12 @@ class DetectionEngine:
         if result.boxes is not None and len(result.boxes.xyxy) > 0:
             bbox = result.boxes.xyxy[0].cpu().numpy().tolist()
 
-        return {
+        keypoint_map = self._unpack_keypoints(kpts, kpts_conf)
+        keypoint_map.update({
             "smart_lock_bbox": bbox,
-            "left_bar_top": kpts[0].tolist(),
-            "left_bar_bottom": kpts[1].tolist(),
-            "right_bar_top": kpts[2].tolist(),
-            "right_bar_bottom": kpts[3].tolist(),
-            "keypoint_confidences": kpts_conf.tolist(),
-            "crop_bbox": None,          # no crop in single-stage
-        }
+            "crop_bbox": None,
+        })
+        return keypoint_map
 
     # ------------------------------------------------------------------
     # NEW: Two-stage detection — handles wide/unzoomed images
@@ -208,20 +232,18 @@ class DetectionEngine:
                 "Try lowering the Confidence Threshold in the sidebar, or use a clearer/closer image."
             )
 
+        keypoint_map = self._unpack_keypoints(kpts_orig, kpts_conf)
+
         # Warn on low-confidence keypoints
         low_conf = np.where(kpts_conf < kpt_conf_threshold)[0]
         if len(low_conf) > 0:
             logger.warning(f"⚠️ Low-confidence keypoints at indices {low_conf.tolist()} "
                            f"(conf < {kpt_conf_threshold}).")
 
-        return {
+        keypoint_map.update({
             "smart_lock_bbox": lock_bbox,       # None if lock was not found (no blue box)
             "lock_found": lock_found,
             "crop_bbox": [cx0, cy0, cx0 + int(scale_x * crop_target_size),
                           cy0 + int(scale_y * crop_target_size)] if lock_found else None,
-            "left_bar_top":     kpts_orig[0].tolist(),
-            "left_bar_bottom":  kpts_orig[1].tolist(),
-            "right_bar_top":    kpts_orig[2].tolist(),
-            "right_bar_bottom": kpts_orig[3].tolist(),
-            "keypoint_confidences": kpts_conf.tolist(),
-        }
+        })
+        return keypoint_map

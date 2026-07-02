@@ -22,23 +22,58 @@ current_img_display = None
 img_w, img_h = 0, 0
 
 KEYPOINT_LABELS = [
-    "Left Bar Top (L_Top)",
-    "Left Bar Bottom (L_Bot)",
-    "Right Bar Top (R_Top)",
-    "Right Bar Bottom (R_Bot)"
+    "Lock Top-Left",
+    "Lock Top-Right",
+    "Lock Bottom-Right",
+    "Lock Bottom-Left",
+    "Left Bar Top",
+    "Left Bar Bottom",
+    "Right Bar Top",
+    "Right Bar Bottom"
 ]
+
+POINT_COLORS = [
+    (255, 0, 0),    # lock top-left
+    (0, 0, 255),    # lock top-right
+    (0, 255, 0),    # lock bottom-right
+    (255, 0, 255),  # lock bottom-left
+    (255, 140, 0),  # left bar top
+    (255, 255, 0),  # left bar bottom
+    (0, 255, 255),  # right bar top
+    (128, 0, 255)   # right bar bottom
+]
+
+def draw_annotation_overlay(base_img):
+    global clicks
+    for idx, (px, py) in enumerate(clicks):
+        color = POINT_COLORS[idx]
+        cv2.circle(base_img, (px, py), 6, color, -1)
+        cv2.putText(base_img, f"{idx+1}: {KEYPOINT_LABELS[idx].split(' ')[0]}",
+                    (px + 10, py - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+
+    if len(clicks) >= 4:
+        lock_corners = np.array(clicks[:4], dtype=np.int32)
+        cv2.polylines(base_img, [lock_corners], True, (0, 255, 255), 2)
+        cv2.putText(base_img, "Lock Reference", (lock_corners[0][0], lock_corners[0][1] - 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+        for idx, pt in enumerate(clicks[:4], start=1):
+            cv2.circle(base_img, pt, 8, (0, 255, 255), -1)
+            cv2.putText(base_img, f"B{idx}", (pt[0] + 8, pt[1] - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+
+    if len(clicks) >= 6:
+        cv2.line(base_img, clicks[4], clicks[5], (255, 140, 0), 2)
+    if len(clicks) == 8:
+        cv2.line(base_img, clicks[6], clicks[7], (0, 255, 255), 2)
+
 
 def mouse_callback(event, x, y, flags, param):
     global clicks, current_img_display
     if event == cv2.EVENT_LBUTTONDOWN:
-        if len(clicks) < 4:
+        if len(clicks) < 8:
             clicks.append((x, y))
-            # Draw point
-            idx = len(clicks) - 1
-            color = [(255, 0, 0), (0, 0, 255), (0, 255, 0), (255, 0, 255)][idx]
-            cv2.circle(current_img_display, (x, y), 6, color, -1)
-            cv2.putText(current_img_display, f"{idx+1}: {KEYPOINT_LABELS[idx].split(' ')[0]}", 
-                        (x + 10, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+            current_img_display = param.copy()
+            draw_annotation_overlay(current_img_display)
             cv2.imshow("Labeler", current_img_display)
 
 def label_images():
@@ -61,16 +96,20 @@ def label_images():
 
     print(f"\nFound {len(images)} raw images. Starting interactive labeler...")
     print("INSTRUCTIONS for each image:")
-    print("1. Click 4 points in sequence:")
-    print("   - Click 1: Top of Left Bar")
-    print("   - Click 2: Bottom of Left Bar")
-    print("   - Click 3: Top of Right Bar")
-    print("   - Click 4: Bottom of Right Bar")
+    print("1. Click 8 points in sequence:")
+    print("   - Click 1: Lock Top-Left")
+    print("   - Click 2: Lock Top-Right")
+    print("   - Click 3: Lock Bottom-Right")
+    print("   - Click 4: Lock Bottom-Left")
+    print("   - Click 5: Left Bar Top")
+    print("   - Click 6: Left Bar Bottom")
+    print("   - Click 7: Right Bar Top")
+    print("   - Click 8: Right Bar Bottom")
     print("2. Actions:")
     print("   - Press 'r' to RESET clicks if you made a mistake.")
     print("   - Press 's' to SKIP this image.")
     print("   - Press 'q' to SAVE and EXIT labeling.")
-    print("   - Once 4 points are clicked, press ANY other key (e.g. Space or Enter) to save and go to the next image.\n")
+    print("   - Once 8 points are clicked, press ANY other key (e.g. Space or Enter) to save and go to the next image.\n")
 
     labeled_count = 0
     labeled_items = []
@@ -87,11 +126,15 @@ def label_images():
         # Reset display image
         current_img_display = img.copy()
         cv2.imshow("Labeler", current_img_display)
-        cv2.setMouseCallback("Labeler", mouse_callback)
+        cv2.setMouseCallback("Labeler", mouse_callback, img)
 
         while True:
             # Set title with progress
-            window_title = f"Labeler [{i+1}/{len(images)}] - Click: {KEYPOINT_LABELS[min(len(clicks), 3)] if len(clicks) < 4 else 'Ready (Press Key to Save)'}"
+            if len(clicks) < 8:
+                prompt_text = KEYPOINT_LABELS[len(clicks)]
+            else:
+                prompt_text = 'Ready (Press Key to Save)'
+            window_title = f"Labeler [{i+1}/{len(images)}] - Click: {prompt_text}"
             cv2.setWindowTitle("Labeler", window_title)
             
             key = cv2.waitKey(100) & 0xFF
@@ -108,9 +151,9 @@ def label_images():
                 print("Exiting labeler...")
                 cv2.destroyAllWindows()
                 return
-            elif len(clicks) == 4 and key not in [255, ord('r'), ord('s'), ord('q')]:
-                # 4 points labeled, key pressed -> Save annotation!
-                # Calculate bounding box enclosing all 4 points with padding
+            elif len(clicks) == 8 and key not in [255, ord('r'), ord('s'), ord('q')]:
+                # 8 points labeled, key pressed -> Save annotation!
+                # Calculate bounding box enclosing all 8 points with padding
                 xs = [pt[0] for pt in clicks]
                 ys = [pt[1] for pt in clicks]
                 
@@ -188,8 +231,8 @@ val: images/val
 names:
   0: smart_lock
 
-# keypoints: [L_Top, L_Bot, R_Top, R_Bot]
-kpt_shape: [4, 3]
+# keypoints: [Lock_TL, Lock_TR, Lock_BR, Lock_BL, L_Top, L_Bot, R_Top, R_Bot]
+kpt_shape: [8, 3]
 """
     with open(os.path.join(DATASET_DIR, "data.yaml"), "w") as f:
         f.write(yaml_content)
